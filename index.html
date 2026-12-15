@@ -2,19 +2,168 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8">
-  <title>내 프로그램 모음</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 도우미</title>
   <style>
-    body { margin: 0; display: flex; flex-direction: column; height: 100vh; }
-    .menu { background: #333; padding: 10px; text-align: center; }
-    button { padding: 10px 20px; font-size: 16px; margin: 0 5px; cursor: pointer; }
-    iframe { flex: 1; border: none; width: 100%; }
+    body {
+      margin: 0;
+      font-family: 'Malgun Gothic', -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background-color: #f4f6f9;
+    }
+    .menu {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      padding: 14px 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 10px 22px;
+      font-size: 15px;
+      font-weight: bold;
+      border: none;
+      border-radius: 25px;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.2);
+      color: white;
+      transition: all 0.2s ease;
+    }
+    button:hover {
+      background: rgba(255, 255, 255, 0.35);
+    }
+    button.active {
+      background: white;
+      color: #667eea;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+    }
+    #notice {
+      flex: 1;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+      overflow-y: auto;
+    }
+    .notice-card {
+      background: white;
+      padding: 35px 40px;
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      max-width: 580px;
+      width: 100%;
+      line-height: 1.7;
+      color: #333;
+    }
+    .notice-card h2 {
+      margin-top: 0;
+      margin-bottom: 12px;
+      color: #4a5568;
+      font-size: 22px;
+    }
+    .app-list {
+      background: #f8f9fc;
+      padding: 15px 20px;
+      border-radius: 10px;
+      margin: 16px 0;
+    }
+    .app-list ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+    .app-list li {
+      margin-bottom: 6px;
+    }
+    .app-list li:last-child {
+      margin-bottom: 0;
+    }
+    .warning-box {
+      background-color: #fff5f5;
+      border-left: 4px solid #e53e3e;
+      padding: 16px 20px;
+      border-radius: 8px;
+      margin-top: 20px;
+    }
+    .warning-box h3 {
+      margin: 0 0 10px 0;
+      color: #c53030;
+      font-size: 16px;
+    }
+    .warning-box ul {
+      margin: 0;
+      padding-left: 20px;
+      font-size: 14.5px;
+      color: #4a2020;
+    }
+    .warning-box li {
+      margin-bottom: 6px;
+    }
+    .warning-box li:last-child {
+      margin-bottom: 0;
+    }
+    iframe {
+      flex: 1;
+      border: none;
+      width: 100%;
+      display: none;
+    }
   </style>
 </head>
 <body>
   <div class="menu">
-    <button onclick="document.getElementById('box').src='app1/index.html'">1번 프로그램</button>
-    <button onclick="document.getElementById('box').src='app2/index.html'">2번 프로그램</button>
+    <button class="active" onclick="showNotice(this)">안내사항</button>
+    <button onclick="openApp('app1/index.html', this)">생기부 작성 도우미</button>
+    <button onclick="openApp('app2/index.html', this)">가정통신문 작성 도우미</button>
   </div>
-  <iframe id="box" src="app1/index.html"></iframe>
+
+  <div id="notice">
+    <div class="notice-card">
+      <h2>📢 AI 도우미 이용 안내</h2>
+      <p>상단 메뉴에서 원하시는 도구를 선택하여 업무에 활용해 보세요.</p>
+
+      <div class="app-list">
+        <ul>
+          <li><strong>생기부 작성 도우미:</strong> 학생의 활동 내용을 바탕으로 생활기록부 초안 작성을 지원합니다.</li>
+          <li><strong>가정통신문 작성 도우미:</strong> 학부모님께 전달할 안내문 및 가정통신문 작성을 지원합니다.</li>
+        </ul>
+      </div>
+
+      <div class="warning-box">
+        <h3>⚠️ 학생 개인정보 보호 주의사항</h3>
+        <ul>
+          <li><strong>실명 및 식별 정보 입력 금지:</strong> 학생의 실명, 학번, 생년월일, 연락처, 주소 등 개인을 특정할 수 있는 정보는 절대 입력하지 마세요.</li>
+          <li><strong>가명 사용 권장:</strong> 이름을 적어야 할 경우 반드시 <strong>'학생 A', '김OO'</strong> 등으로 익명화하여 입력해 주세요.</li>
+          <li><strong>민감 정보 제외:</strong> 가정 형편, 건강 상태, 가족 관계 등 민감한 사생활 정보는 입력하지 않도록 주의해 주세요.</li>
+          <li><strong>최종 검토 필수:</strong> AI가 생성한 문구는 참고용 초안이므로, 실제 문서에 반영하기 전 반드시 내용을 확인하고 수정해 주세요.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <iframe id="box" src=""></iframe>
+
+  <script>
+    function showNotice(btn) {
+      document.getElementById('notice').style.display = 'flex';
+      document.getElementById('box').style.display = 'none';
+      setActive(btn);
+    }
+    function openApp(url, btn) {
+      document.getElementById('notice').style.display = 'none';
+      const box = document.getElementById('box');
+      box.src = url;
+      box.style.display = 'block';
+      setActive(btn);
+    }
+    function setActive(btn) {
+      document.querySelectorAll('.menu button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+  </script>
 </body>
 </html>
