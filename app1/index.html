@@ -1,0 +1,1303 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 생활기록부 작성기 - 단독 소장용 앱</title>
+    <!-- Tailwind CSS 라이브러리 로드 (디자인 구현용) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React 및 Babel Standalone CDN (브라우저 내 즉시 컴파일) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js" crossorigin></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+
+    <!-- 구글 폰트 적용 (나눔스퀘어 네오 및 프리텐다드 스타일 대체) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Noto+Sans+KR:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Noto Sans KR', 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-slate-50">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function App() {
+            const [studentName, setStudentName] = useState('');
+            const [grade, setGrade] = useState('1학년');
+            const [category, setCategory] = useState('세특 (세부능력 및 특기사항)');
+            const [subject, setSubject] = useState('');
+            const [keywordInput, setKeywordInput] = useState('');
+            const [keywords, setKeywords] = useState([]);
+            const [tone, setTone] = useState('학업역량 및 탐구심 강조');
+            const [charLimit, setCharLimit] = useState(400);
+            
+            // 0~10점 수행 능력 및 참여 성실도 평가 점수
+            const [performanceScore, setPerformanceScore] = useState(8);
+
+            const [customApiKey, setCustomApiKey] = useState('');
+            const [generatedText, setGeneratedText] = useState('');
+            const [isLoading, setIsLoading] = useState(false);
+            const [errorMessage, setErrorMessage] = useState('');
+            const [savedRecords, setSavedRecords] = useState([]);
+            const [activeTab, setActiveTab] = useState('generator'); // 'generator' | 'saved' | 'guide'
+
+            // 알림 모달 상태
+            const [modalMessage, setModalMessage] = useState('');
+            const [isModalOpen, setIsModalOpen] = useState(false);
+
+            // 나만의 기재 요령 규칙 리스트
+            const [customRules, setCustomRules] = useState([
+                '어려운 한자어보다는 직관적인 고유어와 한글 어휘 위주로 서술할 것',
+                '과목의 핵심 성취 기준에 명시된 핵심 역량이 최소 한 번 녹아들게 작성할 것'
+            ]);
+            const [newRuleInput, setNewRuleInput] = useState('');
+
+            // 챗봇 관련 State
+            const [chatMessages, setChatMessages] = useState([
+                {
+                    id: 1,
+                    sender: 'assistant',
+                    text: '안녕하세요! 생기부 상담 챗봇입니다. "체육을 싫어하는 학생인데 어떻게 성실성을 부각할까요?", "물리학 탐구 주제 추천해줘" 등 언제든 편하게 물어보세요!',
+                    time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+                }
+            ]);
+            const [chatInput, setChatInput] = useState('');
+            const [isChatLoading, setIsChatLoading] = useState(false);
+            const [isChatOpen, setIsChatOpen] = useState(false); // 플로팅 토글용
+            const chatEndRef = useRef(null);
+
+            // 추천 키워드 리스트
+            const recommendedKeywords = {
+                '세특 (세부능력 및 특기사항)': ['자기주도적', '발표 우수', '질문이 많음', '문제해결력', '심화탐구', '보고서 작성', '개념 이해력 우수', '실생활 적용', '창의적 관점', '성실한 과제 수행'],
+                '자율활동': ['학급 반장', '책임감', '행사 기획', '갈등 조정', '솔선수범', '토론 참여', '의견 조율', '급식 지도', '학교 캠페인', '규칙 준수'],
+                '동아리활동': ['부장 활동', '실험 설계', '코딩 프로젝트', '독서 토론', '협력적 태도', '전공 적합성', '창의적 산출물', '멘토 활동', '적극적 피드백', '자료 조사'],
+                '진로활동': ['진로 탐색', '전문가 강연 청취', '진로 포트폴리오', '학과 리서치', '흥미 분야 구체화', '학업 계획', '꿈 발표', '독서 연계', '동기부여'],
+                '행동특성 및 종합의견': ['배려심 깊음', '봉사 정신', '시간 약속 철저', '교우 관계 원만', '리더십 발휘', '성실한 태도', '예의 바름', '경청하는 태도', '꾸준한 노력', '감정 조절 우수']
+            };
+
+            // 점수에 따른 UI 및 설명 텍스트 변환 맵
+            const getScoreDescription = (score) => {
+                if (score >= 9) {
+                    return {
+                        text: "탁월 / 학급 최상위 (학습 의지 최고조, 탁월한 탐구력과 적극적 급우 도우미 역할)",
+                        color: "text-emerald-700 bg-emerald-50 border-emerald-100",
+                        barColor: "bg-emerald-500"
+                    };
+                }
+                if (score >= 7) {
+                    return {
+                        text: "우수 / 자발적 참여 (수업 집중도가 높고 주어진 탐구 과제를 자기주도적으로 완수함)",
+                        color: "text-blue-700 bg-blue-50 border-blue-100",
+                        barColor: "bg-blue-500"
+                    };
+                }
+                if (score >= 5) {
+                    return {
+                        text: "보통 / 성실형 (평범하게 이수하며 튀지 않고 묵묵히 제 역할과 기본 참여도를 유지함)",
+                        color: "text-amber-700 bg-amber-50 border-amber-100",
+                        barColor: "bg-amber-500"
+                    };
+                }
+                if (score >= 3) {
+                    return {
+                        text: "미흡 / 소극적 수동형 (기초 성취 수행 시 교사의 지속적 독려 필요, 자율적 동기 부족)",
+                        color: "text-orange-700 bg-orange-50 border-orange-100",
+                        barColor: "bg-orange-500"
+                    };
+                }
+                return {
+                    text: "경고 / 기초 태도 보완 요구 (수업 참여 극히 저조, 배움의 성실성이 부족하여 향후 적극적 개선 필요)",
+                    color: "text-rose-700 bg-rose-50 border-rose-100",
+                    barColor: "bg-rose-500"
+                };
+            };
+
+            const showCustomAlert = (msg) => {
+                setModalMessage(msg);
+                setIsModalOpen(true);
+            };
+
+            const handleAddKeyword = (word) => {
+                const trimmed = word.trim();
+                if (trimmed && !keywords.includes(trimmed)) {
+                    setKeywords([...keywords, trimmed]);
+                }
+            };
+
+            const handleKeyPress = (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddKeyword(keywordInput);
+                    setKeywordInput('');
+                }
+            };
+
+            const handleRemoveKeyword = (indexToRemove) => {
+                setKeywords(keywords.filter((_, index) => index !== indexToRemove));
+            };
+
+            // 나이스(NEIS) 바이트 계산식 적용 (한글 3바이트, 공백/영문/기호 1바이트)
+            const calculateBytes = (text) => {
+                if (!text) return 0;
+                let bytes = 0;
+                for (let i = 0; i < text.length; i++) {
+                    const char = text.charCodeAt(i);
+                    if (char > 128) {
+                        bytes += 3;
+                    } else {
+                        bytes += 1;
+                    }
+                }
+                return bytes;
+            };
+
+            // 로컬 스토리지 정보 저장 (종료 시 복구용)
+            const saveCurrentFormDraft = () => {
+                const draft = {
+                    studentName,
+                    grade,
+                    category,
+                    subject,
+                    keywords,
+                    tone,
+                    charLimit,
+                    performanceScore
+                };
+                localStorage.setItem('saenghwal_form_draft', JSON.stringify(draft));
+                showCustomAlert('현재 설정된 학생 정보, 수행도 점수 및 키워드 백업이 완료되었습니다.');
+            };
+
+            // 로컬 스토리지 정보 불러오기
+            const loadFormDraft = () => {
+                const savedDraft = localStorage.getItem('saenghwal_form_draft');
+                if (savedDraft) {
+                    try {
+                        const parsed = JSON.parse(savedDraft);
+                        setStudentName(parsed.studentName || '');
+                        setGrade(parsed.grade || '1학년');
+                        setCategory(parsed.category || '세특 (세부능력 및 특기사항)');
+                        setSubject(parsed.subject || '');
+                        setKeywords(parsed.keywords || []);
+                        setTone(parsed.tone || '학업역량 및 탐구심 강조');
+                        setCharLimit(parsed.charLimit || 400);
+                        if (parsed.performanceScore !== undefined) {
+                            setPerformanceScore(parsed.performanceScore);
+                        }
+                        showCustomAlert('보관되어 있던 이전 학적 데이터와 수행 점수 설정을 성공적으로 복원했습니다.');
+                    } catch (e) {
+                        showCustomAlert('저장된 서식을 불러오는 중 오류가 발생했습니다.');
+                    }
+                } else {
+                    showCustomAlert('저장된 백업 기록이 존재하지 않습니다. 먼저 정보를 저장해 주세요.');
+                }
+            };
+
+            const handleAddCustomRule = () => {
+                const trimmed = newRuleInput.trim();
+                if (trimmed) {
+                    if (customRules.includes(trimmed)) {
+                        showCustomAlert('이미 동일한 규칙이 등록되어 있습니다.');
+                        return;
+                    }
+                    const updatedRules = [...customRules, trimmed];
+                    setCustomRules(updatedRules);
+                    localStorage.setItem('saenghwal_custom_rules', JSON.stringify(updatedRules));
+                    setNewRuleInput('');
+                }
+            };
+
+            const handleRemoveCustomRule = (indexToRemove) => {
+                const updatedRules = customRules.filter((_, idx) => idx !== indexToRemove);
+                setCustomRules(updatedRules);
+                localStorage.setItem('saenghwal_custom_rules', JSON.stringify(updatedRules));
+            };
+
+            const generateRecord = async () => {
+                if (keywords.length === 0) {
+                    setErrorMessage('학생을 묘사할 핵심 키워드를 최소 1개 이상 추가해주세요.');
+                    return;
+                }
+                setErrorMessage('');
+                setIsLoading(true);
+
+                const ruleSubPrompt = customRules.length > 0 
+                    ? `\n[선생님이 지정한 개별 필수 규칙]\n${customRules.map((r, i) => `${i + 1}. ${r}`).join('\n')}` 
+                    : '';
+
+                const prompt = `
+                대한민국 고등학교 생활기록부의 [${category}] 항목을 작성해 주세요.
+                
+                [학생 정보]
+                - 이름: ${studentName || '이학생'}
+                - 학년: ${grade}
+                ${subject ? `- 교과목/분야: ${subject}` : ''}
+                
+                [★중요 수행 및 학업 태도 점수: ${performanceScore}점 / 10점 만점]
+                - 이 학생의 수업 및 학교생활 종합 성실도는 10점 만점 중 [${performanceScore}점] 입니다.
+                - 점수 수준별 서술 반영 가이드:
+                  * 9~10점: 극찬 수준. 학습 몰입도가 최상이고, 깊이 있는 탐구력과 주도적인 역량이 압도적임을 강하게 서술해 주세요.
+                  * 7~8점: 적극적이고 성실하며, 자율적인 성취를 위해 진취적으로 매달린다는 인상을 주도록 풍부하게 서술하세요.
+                  * 5~6점: 무난하며 성실하지만 심화 탐구나 자기주도성 발휘는 다소 아쉽다는 사실에 기반해 원만하게 서술해 주세요.
+                  * 3~4점: 수동적인 편이며 참여 기복이 있음. 자발성이나 몰입도 증진 지도가 필요하다는 내용을 교육적인 세련된 표현으로 얹어주세요.
+                  * 0~2점: 최하 성실도 및 비협조적 태도. 교사의 지속적 피드백에도 탐구 수행 참여가 저조하며, 기본 수업 몰입 및 성실성 태도 함양의 변화가 조속히 요구된다는 건설적인 피드백을 격식 있게 적어주세요. (단, 욕설이나 지나친 인신공격형 비방은 금지하며, 공무 서식에 적합하게 학습 의욕 개선이 필요하다는 팩트 중심으로 우아하게 지적하십시오.)
+                
+                [핵심 키워드 및 행동 관찰 자료]
+                - ${keywords.join(', ')}
+                
+                [작성 요구사항]
+                1. 생활기록부 기재 표준 요령을 철저히 준수하세요.
+                2. 말투는 완결성 있고 공식적인 어조인 "~함.", "~임.", "~해 보임.", "~를 나타냄."으로 끝나는 명사형/서술형 종결어미만 사용해 주세요. (예: "~했습니다" 또는 "~함이다" 사용 절대 금지)
+                3. 과도하게 미사여구를 사용하거나 추상적인 표현은 지양하고, 구체적으로 어떤 행동을 했고 어떤 성장을 거두었는지 객관적으로 서술해 주세요.
+                4. 글자 수는 대략 공백 포함 ${charLimit}자 내외(NEIS 입력 가이드 기준)로 맞추어 완성된 흐름으로 작성하세요.
+                5. 강조 톤앤매너 스타일: [${tone}]에 집중해서 관련 역량이 돋보이도록 작성하세요.
+                6. ★금지사항★: 결과 텍스트 내부에는 절대로 작은따옴표(')나 큰따옴표(") 및 각종 외따옴표 쌍따옴표를 포함하지 마십시오. 따옴표를 완전히 배제한 순수한 문장들로만 서술해야 합니다. 책 제목을 표기할 때도 따옴표 대신 단순 띄어쓰기나 괄호 정도로 처리해야 합니다.
+                ${ruleSubPrompt}
+                
+                불필요한 안내나 인사말, 번호 매기기는 생략하고 오직 생활기록부에 바로 입력할 수 있는 완성된 서술문 내용만 텍스트로 출력하세요.
+                `;
+
+                // 지수 백오프 기반 페치 함수
+                const fetchWithBackoff = async (url, options, retries = 3, delay = 1000) => {
+                    try {
+                        const response = await fetch(url, options);
+                        if (!response.ok) {
+                            if (response.status === 429 && retries > 0) {
+                                await new Promise(resolve => setTimeout(resolve, delay));
+                                return fetchWithBackoff(url, options, retries - 1, delay * 2);
+                            }
+                            throw new Error(`서버 에러: ${response.status}`);
+                        }
+                        return response;
+                    } catch (err) {
+                        if (retries > 0) {
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            return fetchWithBackoff(url, options, retries - 1, delay * 2);
+                        }
+                        throw err;
+                    }
+                };
+
+                try {
+                    const apiKey = customApiKey || "";
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+                    
+                    const payload = {
+                        contents: [{ parts: [{ text: prompt }] }],
+                        systemInstruction: {
+                            parts: [{ text: "당신은 고등학교 베테랑 교사이자 입학사정관입니다. 지침에 알맞으면서 따옴표를 단 하나도 쓰지 않고 사실적으로 생활기록부를 창작하는 전문가입니다. 주어진 수행 능력 점수(0~10)를 절대적으로 해석하여 상응하게 서술 어조의 수준을 바꾸어야 합니다." }]
+                        }
+                    };
+
+                    const response = await fetchWithBackoff(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    const data = await response.json();
+                    const generatedResult = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                    
+                    if (generatedResult) {
+                        const cleanText = generatedResult
+                            .replace(/\*\*/g, '')
+                            .replace(/['"‘’“”]/g, '') // 모든 싱글/더블 따옴표 완전 제거
+                            .trim();
+                        setGeneratedText(cleanText);
+                    } else {
+                        setErrorMessage('생성된 문장이 없습니다. 다시 시도해 주세요.');
+                    }
+                } catch (error) {
+                    console.error(error);
+                    setErrorMessage('텍스트 생성 중 오류가 발생했습니다. API 키 상태를 확인하거나 잠시 후 다시 시도해 주세요.');
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+
+            const applyMicroAdjustment = async (modePrompt) => {
+                setIsLoading(true);
+                const adjPrompt = `${modePrompt}\n\n[조건] 절대 결과 텍스트에 작은따옴표(')나 큰따옴표(") 및 각종 유사 따옴표 기호를 포함하지 말 것.\n\n[대상 텍스트]\n${generatedText}`;
+                try {
+                    const apiKey = customApiKey || "";
+                    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+                    const resp = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ contents: [{ parts: [{ text: adjPrompt }] }] })
+                    });
+                    const rData = await resp.json();
+                    const resText = rData.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (resText) {
+                        setGeneratedText(resText.replace(/\*\*/g, '').replace(/['"‘’“”]/g, '').trim());
+                    }
+                } catch (e) {
+                    showCustomAlert('조정에 실패했습니다.');
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+
+            const handleSendChatMessage = async () => {
+                if (!chatInput.trim() || isChatLoading) return;
+
+                const userMsg = {
+                    id: Date.now(),
+                    sender: 'user',
+                    text: chatInput,
+                    time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+                };
+
+                setChatMessages(prev => [...prev, userMsg]);
+                setChatInput('');
+                setIsChatLoading(true);
+
+                try {
+                    const apiKey = customApiKey || "";
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+                    
+                    const promptHistory = chatMessages.map(m => ({
+                        role: m.sender === 'user' ? 'user' : 'model',
+                        parts: [{ text: m.text }]
+                    }));
+                    promptHistory.push({ role: 'user', parts: [{ text: userMsg.text }] });
+
+                    const payload = {
+                        contents: promptHistory,
+                        systemInstruction: {
+                            parts: [{ text: "당신은 고등학교 생기부 및 진학 지도 전문 AI 멘토입니다. 학생들의 수행능력 및 성실도 평가 수준(0점~10점)에 따른 교육적이고 설득력 높은 세특 기재 방식을 조언해 줄 수 있습니다. 답변은 정중하고 유용하게 구성하십시오." }]
+                        }
+                    };
+
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    const data = await response.json();
+                    const botResponse = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                    if (botResponse) {
+                        setChatMessages(prev => [...prev, {
+                            id: Date.now() + 1,
+                            sender: 'assistant',
+                            text: botResponse,
+                            time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+                        }]);
+                    } else {
+                        setChatMessages(prev => [...prev, {
+                            id: Date.now() + 1,
+                            sender: 'assistant',
+                            text: '죄송합니다. 메시지 분석 중 에러가 발생했습니다. 다시 입력해 주시겠어요?',
+                            time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+                        }]);
+                    }
+                } catch (err) {
+                    console.error(err);
+                    setChatMessages(prev => [...prev, {
+                        id: Date.now() + 1,
+                        sender: 'assistant',
+                        text: '네트워크 연결 상태나 API 키 설정을 확인해 주세요.',
+                        time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+                    }]);
+                } finally {
+                    setIsChatLoading(false);
+                }
+            };
+
+            const saveCurrentRecord = () => {
+                if (!generatedText) return;
+                const newRecord = {
+                    id: Date.now(),
+                    studentName: studentName || '이학생',
+                    category,
+                    subject: subject || '공통',
+                    text: generatedText,
+                    performanceScore,
+                    date: new Date().toLocaleDateString('ko-KR')
+                };
+                const updated = [newRecord, ...savedRecords];
+                setSavedRecords(updated);
+                localStorage.setItem('saved_saenghwal_records', JSON.stringify(updated));
+                showCustomAlert('기록이 보관함 탭에 안전하게 임시 보관되었습니다.');
+            };
+
+            const deleteSavedRecord = (id) => {
+                const updated = savedRecords.filter(item => item.id !== id);
+                setSavedRecords(updated);
+                localStorage.setItem('saved_saenghwal_records', JSON.stringify(updated));
+            };
+
+            const copyToClipboard = (text) => {
+                const tempTextArea = document.createElement('textarea');
+                tempTextArea.value = text;
+                document.body.appendChild(tempTextArea);
+                tempTextArea.select();
+                try {
+                    document.execCommand('copy');
+                    showCustomAlert('클립보드 복사 완료! 나이스(NEIS) 시스템에 즉시 붙여넣기 할 수 있습니다.');
+                } catch (err) {
+                    showCustomAlert('복사에 실패했습니다. 직접 전체 선택 후 복사해 주세요.');
+                }
+                document.body.removeChild(tempTextArea);
+            };
+
+            useEffect(() => {
+                // 개인 API키 복구
+                const savedApiKey = localStorage.getItem('saenghwal_api_key');
+                if (savedApiKey) {
+                    setCustomApiKey(savedApiKey);
+                }
+                // 기존 보관 레코드 로드
+                const recs = localStorage.getItem('saved_saenghwal_records');
+                if (recs) {
+                    try {
+                        setSavedRecords(JSON.parse(recs));
+                    } catch (e) {
+                        console.error(e);
+                    }
+                }
+                // 기재 규칙 세팅
+                const savedRules = localStorage.getItem('saenghwal_custom_rules');
+                if (savedRules) {
+                    try {
+                        setCustomRules(JSON.parse(savedRules));
+                    } catch (e) {}
+                }
+            }, []);
+
+            // 자동 채팅 스크롤 제어
+            useEffect(() => {
+                chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, [chatMessages, isChatLoading]);
+
+            const handleSaveApiKey = (key) => {
+                setCustomApiKey(key);
+                localStorage.setItem('saenghwal_api_key', key);
+            };
+
+            const scoreInfo = getScoreDescription(performanceScore);
+
+            return (
+                <div className="min-h-screen bg-slate-50 text-slate-800 font-sans relative">
+                    {/* Header */}
+                    <header className="bg-gradient-to-r from-teal-600 to-indigo-700 text-white shadow-md py-5 px-6">
+                        <div className="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+                            <div className="flex items-center gap-3">
+                                <div className="bg-white/10 p-2.5 rounded-xl backdrop-blur-sm">
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                                    </svg>
+                                </div>
+                                <div>
+                                    <h1 className="text-2xl font-extrabold tracking-tight">AI 생기부 마스터 <span className="text-teal-300 text-sm font-semibold">v2.5 Standard</span></h1>
+                                    <p className="text-xs text-teal-100 mt-0.5">0~10점 맞춤형 수행도 분석기 및 공적 필터링 자동화 업무 킷</p>
+                                </div>
+                            </div>
+                            
+                            {/* Navigation Tabs */}
+                            <div className="flex bg-black/10 p-1.5 rounded-lg border border-white/10 items-center">
+                                <button 
+                                    onClick={() => setActiveTab('generator')} 
+                                    className={`px-4 py-1.5 text-sm font-semibold rounded-md transition-all ${activeTab === 'generator' ? 'bg-white text-indigo-900 shadow' : 'text-white hover:bg-white/5'}`}
+                                >
+                                    생기부 작성
+                                </button>
+                                <button 
+                                    onClick={() => setActiveTab('saved')} 
+                                    className={`px-4 py-1.5 text-sm font-semibold rounded-md transition-all flex items-center gap-1.5 ${activeTab === 'saved' ? 'bg-white text-indigo-900 shadow' : 'text-white hover:bg-white/5'}`}
+                                >
+                                    기록보관함
+                                    {savedRecords.length > 0 && (
+                                        <span className="bg-rose-500 text-white text-xs px-1.5 py-0.5 rounded-full font-bold animate-pulse">
+                                            {savedRecords.length}
+                                        </span>
+                                    )}
+                                </button>
+                                <button 
+                                    onClick={() => setActiveTab('guide')} 
+                                    className={`px-4 py-1.5 text-sm font-semibold rounded-md transition-all ${activeTab === 'guide' ? 'bg-white text-indigo-900 shadow' : 'text-white hover:bg-white/5'}`}
+                                >
+                                    기재 요령 & 개인 규칙
+                                </button>
+                                <button 
+                                    onClick={() => setIsChatOpen(!isChatOpen)} 
+                                    className={`px-4 py-1.5 text-sm font-semibold rounded-md transition-all flex items-center gap-1.5 ${isChatOpen ? 'bg-teal-400 text-white shadow' : 'text-teal-200 hover:bg-white/5'}`}
+                                >
+                                    💡 실시간 챗봇 상담
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-6xl mx-auto px-4 py-8 pb-24">
+                        {/* API Key settings panel */}
+                        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 mb-6 flex flex-col md:flex-row justify-between items-center gap-4">
+                            <div className="flex items-center gap-2.5">
+                                <span className="w-2.5 h-2.5 rounded-full bg-teal-500 animate-pulse"></span>
+                                <div>
+                                    <p className="text-sm font-semibold text-slate-700">인공지능 가이던스 상시 분석 중</p>
+                                    <p className="text-xs text-slate-400">교사의 전문성과 학생 보호 규격이 연동되는 하이브리드 엔진이 작동하고 있습니다.</p>
+                                </div>
+                            </div>
+                            <div className="w-full md:w-auto flex flex-wrap items-center gap-2">
+                                <input 
+                                    type="password" 
+                                    placeholder="개인 Gemini API Key 입력 (선택)" 
+                                    value={customApiKey}
+                                    onChange={(e) => handleSaveApiKey(e.target.value)}
+                                    className="text-xs border border-slate-200 rounded-lg px-3 py-2 w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                />
+                                {customApiKey && (
+                                    <button 
+                                        onClick={() => handleSaveApiKey('')} 
+                                        className="text-xs text-rose-500 hover:underline px-1"
+                                        title="초기화"
+                                    >
+                                        지우기
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Tab 1: Record Generator */}
+                        {activeTab === 'generator' && (
+                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                                
+                                {/* Left Inputs Panel (Column Span 5) */}
+                                <div className="lg:col-span-5 space-y-6">
+                                    
+                                    {/* Student Profile Info & Quick Backup Control */}
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+                                        <div className="flex justify-between items-center border-b border-slate-100 pb-2.5">
+                                            <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                                                <span className="text-teal-600">01</span> 학생 기본 정보
+                                            </h3>
+                                            <div className="flex gap-1.5">
+                                                <button 
+                                                    onClick={saveCurrentFormDraft}
+                                                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] px-2.5 py-1.5 rounded-md transition-colors"
+                                                    title="현재 작성 서식 백업"
+                                                >
+                                                    💾 서식 저장
+                                                </button>
+                                                <button 
+                                                    onClick={loadFormDraft}
+                                                    className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-[11px] px-2.5 py-1.5 rounded-md transition-colors"
+                                                    title="백업본 서식 로딩"
+                                                >
+                                                    📂 불러오기
+                                                </button>
+                                            </div>
+                                        </div>
+                                        
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1.5">학생 이름</label>
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="예: 홍길동" 
+                                                    value={studentName}
+                                                    onChange={(e) => setStudentName(e.target.value)}
+                                                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1.5">학년 구분</label>
+                                                <select 
+                                                    value={grade}
+                                                    onChange={(e) => setGrade(e.target.value)}
+                                                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                                >
+                                                    <option value="1학년">1학년</option>
+                                                    <option value="2학년">2학년</option>
+                                                    <option value="3학년">3학년</option>
+                                                </select>
+                                            </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div className="col-span-2">
+                                                <label className="block text-xs font-semibold text-slate-500 mb-1.5">해당 과목 / 분야</label>
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="예: 수학 I, 자율주제탐구, 과학동아리 등" 
+                                                    value={subject}
+                                                    onChange={(e) => setSubject(e.target.value)}
+                                                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* SECTION 02: 수행 및 성실도 평가 다이얼 */}
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+                                        <div className="flex justify-between items-center border-b border-slate-100 pb-2.5">
+                                            <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                                                <span className="text-teal-600">02</span> 수행 및 참여 성실도 평가
+                                            </h3>
+                                            <span className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full border transition-all ${scoreInfo.color}`}>
+                                                {performanceScore}점 / 10점
+                                            </span>
+                                        </div>
+
+                                        <div className="space-y-3">
+                                            <div className="flex justify-between text-xs text-slate-400">
+                                                <span>0점 (매우 미흡)</span>
+                                                <span>5점 (평범/보통)</span>
+                                                <span>10점 (탁월/극찬)</span>
+                                            </div>
+                                            
+                                            <div className="relative">
+                                                <input 
+                                                    type="range" 
+                                                    min="0" 
+                                                    max="10" 
+                                                    step="1"
+                                                    value={performanceScore}
+                                                    onChange={(e) => setPerformanceScore(Number(e.target.value))}
+                                                    className="w-full h-2.5 rounded-lg appearance-none cursor-pointer bg-slate-200 accent-teal-600"
+                                                />
+                                                <div className="flex justify-between px-1 mt-1 text-[10px] font-bold text-slate-400">
+                                                    {[...Array(11).keys()].map(val => (
+                                                        <span 
+                                                            key={val} 
+                                                            className={`cursor-pointer ${performanceScore === val ? 'text-teal-600 scale-125' : ''}`}
+                                                            onClick={() => setPerformanceScore(val)}
+                                                        >
+                                                            {val}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div className={`p-3.5 rounded-xl border text-xs leading-relaxed transition-all mt-2 ${scoreInfo.color}`}>
+                                                <p className="font-bold mb-1 flex items-center gap-1">
+                                                    <span>💡</span> 수준별 매핑 지침:
+                                                </p>
+                                                <p>{scoreInfo.text}</p>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Category & Template Options */}
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+                                        <h3 className="text-base font-bold text-slate-800 border-b border-slate-100 pb-2.5 flex items-center gap-2">
+                                            <span className="text-teal-600">03</span> 영역 설정 및 기재 방식
+                                        </h3>
+
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-500 mb-1.5">생기부 입력 영역</label>
+                                            <select 
+                                                value={category}
+                                                onChange={(e) => {
+                                                    setCategory(e.target.value);
+                                                    setKeywords([]);
+                                                }}
+                                                className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            >
+                                                <option value="세특 (세부능력 및 특기사항)">세특 (세부능력 및 특기사항)</option>
+                                                <option value="자율활동">자율활동 (창의적 체험활동)</option>
+                                                <option value="동아리활동">동아리활동 (창의적 체험활동)</option>
+                                                <option value="진로활동">진로활동 (창의적 체험활동)</option>
+                                                <option value="행동특성 및 종합의견">행동특성 및 종합의견 (담임 교사)</option>
+                                            </select>
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-500 mb-1.5">강조할 핵심 가치 (어조)</label>
+                                            <select 
+                                                value={tone}
+                                                onChange={(e) => setTone(e.target.value)}
+                                                className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                            >
+                                                <option value="학업역량 및 탐구심 강조">학업성취 및 깊은 탐구력 강조</option>
+                                                <option value="성실성 및 학급기여도 강조">꾸준함, 정직함, 성실함 중심 서술</option>
+                                                <option value="협동성 및 이타성 강조">소통, 협업, 배려, 공동체 기여 강조</option>
+                                                <option value="발전가능성 및 열정 강조">초반 대비 극적인 성장 및 추진력 부각</option>
+                                                <option value="리더십 및 문제해결능력 강조">주도성, 의사 결정, 위기 극복 부각</option>
+                                            </select>
+                                        </div>
+
+                                        <div>
+                                            <div className="flex justify-between items-center mb-1.5">
+                                                <label className="block text-xs font-semibold text-slate-500">목표 글자 수</label>
+                                                <span className="text-xs font-bold text-teal-600">{charLimit}자 내외</span>
+                                            </div>
+                                            <input 
+                                                type="range" 
+                                                min="150" 
+                                                max="600" 
+                                                step="50"
+                                                value={charLimit}
+                                                onChange={(e) => setCharLimit(Number(e.target.value))}
+                                                className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-teal-600"
+                                            />
+                                            <div className="flex justify-between text-[10px] text-slate-400 mt-1">
+                                                <span>짧게 (약 150자)</span>
+                                                <span>보통 (약 400자)</span>
+                                                <span>길게 (약 600자)</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Keywords panel */}
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-4">
+                                        <div className="flex justify-between items-center border-b border-slate-100 pb-2.5">
+                                            <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                                                <span className="text-teal-600">04</span> 행동 특성 및 관찰 단어
+                                            </h3>
+                                            <span className="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full font-semibold">
+                                                {keywords.length}개 추가됨
+                                            </span>
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-xs font-semibold text-slate-500 mb-1.5">단어 직접 입력 (엔터키 또는 추가)</label>
+                                            <div className="flex gap-2">
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="예: 학업 역량 우수, 끈기 있음, 급우를 배려함" 
+                                                    value={keywordInput}
+                                                    onChange={(e) => setKeywordInput(e.target.value)}
+                                                    onKeyPress={handleKeyPress}
+                                                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent"
+                                                />
+                                                <button 
+                                                    onClick={() => {
+                                                        handleAddKeyword(keywordInput);
+                                                        setKeywordInput('');
+                                                    }}
+                                                    className="bg-slate-800 hover:bg-slate-900 text-white font-medium text-sm px-4 py-2 rounded-lg transition-colors shrink-0"
+                                                >
+                                                    추가
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {keywords.length > 0 ? (
+                                            <div className="flex flex-wrap gap-1.5 p-3 bg-slate-50 rounded-xl border border-dashed border-slate-200 max-h-36 overflow-y-auto">
+                                                {keywords.map((word, index) => (
+                                                    <span 
+                                                        key={index} 
+                                                        className="bg-indigo-50 text-indigo-700 text-xs px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1.5 border border-indigo-100/50"
+                                                    >
+                                                        {word}
+                                                        <button 
+                                                            onClick={() => handleRemoveKeyword(index)}
+                                                            className="text-indigo-400 hover:text-rose-500 transition-colors"
+                                                            title="삭제"
+                                                        >
+                                                            &times;
+                                                        </button>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <p className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                                                아래 추천 단어 데크에서 선택하거나 직접 입력하세요!
+                                            </p>
+                                        )}
+
+                                        <div>
+                                            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">선택 영역 맞춤형 추천 단어</p>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {recommendedKeywords[category]?.map((word, idx) => (
+                                                    <button 
+                                                        key={idx}
+                                                        onClick={() => handleAddKeyword(word)}
+                                                        disabled={keywords.includes(word)}
+                                                        className={`text-xs px-2.5 py-1 rounded-full border transition-all ${
+                                                            keywords.includes(word)
+                                                                ? 'bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed'
+                                                                : 'bg-white border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 text-slate-600'
+                                                        }`}
+                                                    >
+                                                        + {word}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {/* Generate Button */}
+                                        <div className="pt-2">
+                                            <button 
+                                                onClick={generateRecord}
+                                                disabled={isLoading}
+                                                className={`w-full py-3.5 px-4 rounded-xl text-white font-bold shadow-md transition-all flex items-center justify-center gap-2 ${
+                                                    isLoading 
+                                                        ? 'bg-slate-400 cursor-not-allowed' 
+                                                        : 'bg-gradient-to-r from-teal-500 to-indigo-600 hover:from-teal-600 hover:to-indigo-700 active:scale-[0.98]'
+                                                }`}
+                                            >
+                                                {isLoading ? (
+                                                    <>
+                                                        <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                                        </svg>
+                                                        성실도 수준(${performanceScore}점) 최적화 문장 조합 중...
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                                                            <path fillRule="evenodd" d="M5 2a1 1 0 011 1v1h1a1 1 0 010 2H6v1a1 1 0 01-2 0V6H3a1 1 0 110-2h1V3a1 1 0 011-1zm0 10a1 1 0 011 1v1h1a1 1 0 110 2H6v1a1 1 0 11-2 0v-1H3a1 1 0 110-2h1v-1a1 1 0 011-1zM12 2a1 1 0 01.967.744L14.146 7.2 18.5 8.382a1 1 0 010 1.936l-4.354 1.182-1.179 4.456a1 1 0 01-1.936 0L9.85 11.5 5.5 10.318a1 1 0 010-1.936l4.354-1.182 1.179-4.456A1 1 0 012 2z" clipRule="evenodd" />
+                                                        </svg>
+                                                        생활기록부 문장 생성하기
+                                                    </>
+                                                )}
+                                            </button>
+                                            {errorMessage && (
+                                                <p className="text-rose-500 text-xs mt-2 bg-rose-50 border border-rose-100 rounded-lg p-2.5 text-center">{errorMessage}</p>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Right Output Panel */}
+                                <div className="lg:col-span-7 flex flex-col h-full">
+                                    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col flex-grow min-h-[500px]">
+                                        <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-4">
+                                            <div>
+                                                <h3 className="text-lg font-bold text-slate-800">생성된 생활기록부 초안</h3>
+                                                <p className="text-xs text-slate-400 mt-0.5">※ 따옴표 기호('와 ")가 완벽히 배제되고, {performanceScore}점 수준이 투영된 결과입니다.</p>
+                                            </div>
+                                            {generatedText && (
+                                                <div className="flex gap-2">
+                                                    <button 
+                                                        onClick={() => copyToClipboard(generatedText)}
+                                                        className="bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-100 text-xs px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors"
+                                                        title="전체 복사"
+                                                    >
+                                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                                                            <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z" />
+                                                            <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z" />
+                                                        </svg>
+                                                        복사하기
+                                                    </button>
+                                                    <button 
+                                                        onClick={saveCurrentRecord}
+                                                        className="bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-100 text-xs px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors"
+                                                        title="보관함 저장"
+                                                    >
+                                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                                                            <path d="M5 4a2 2 0 012-2h6a2 2 0 012 2v14l-5-2.5L5 18V4z" />
+                                                        </svg>
+                                                        보관하기
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div className="relative flex-grow flex flex-col mb-4 bg-slate-50 rounded-xl border border-slate-200">
+                                            {isLoading && (
+                                                <div className="absolute inset-0 bg-white/70 backdrop-blur-sm flex flex-col justify-center items-center rounded-xl z-10">
+                                                    <div className="w-12 h-12 rounded-full border-4 border-indigo-100 border-t-indigo-600 animate-spin mb-4"></div>
+                                                    <p className="text-sm font-bold text-slate-700">학생 수준(${performanceScore}점) 맞춤형 문맥 어미 조정 중...</p>
+                                                    <p className="text-xs text-slate-400 mt-1">입력된 커스텀 개별 수칙과 교육부 가이드를 연계하여 연산하고 있습니다.</p>
+                                                </div>
+                                            )}
+
+                                            <textarea 
+                                                className="w-full flex-grow p-5 bg-transparent text-slate-700 text-sm leading-relaxed focus:outline-none resize-none font-mono min-h-[300px]"
+                                                placeholder="왼쪽의 학생 정보와 기재요령, 성실도 평점, 원하는 단어를 모두 작성한 뒤 하단의 생성하기 버튼을 클릭하세요."
+                                                value={generatedText}
+                                                onChange={(e) => setGeneratedText(e.target.value)}
+                                            />
+
+                                            <div className="border-t border-slate-200/60 bg-white p-3 rounded-b-xl flex flex-wrap justify-between items-center text-xs text-slate-500 gap-2">
+                                                <div className="flex gap-4">
+                                                    <span>공백 포함: <strong className="text-slate-700 font-bold">{generatedText.length}</strong>자</span>
+                                                    <span>공백 제외: <strong className="text-slate-700 font-bold">{generatedText.replace(/\s/g, '').length}</strong>자</span>
+                                                    <span className="border-l border-slate-200 pl-4">
+                                                        나이스 NEIS 기준: <strong className="text-teal-600 font-bold">{calculateBytes(generatedText)}</strong> Byte / 1,500 Byte
+                                                    </span>
+                                                </div>
+                                                {generatedText && (
+                                                    <span className="text-[10px] bg-indigo-50 text-indigo-600 font-medium px-2 py-0.5 rounded">
+                                                        초안 내용 직접 수정 가능 (자동 수동 교정)
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Micro Adjustment Actions */}
+                                        {generatedText && (
+                                            <div className="bg-slate-50 border border-slate-100 rounded-xl p-4">
+                                                <p className="text-xs font-bold text-slate-500 mb-2.5 flex items-center gap-1.5">
+                                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-indigo-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                                    </svg>
+                                                    인공지능 추가 정밀 튜닝 (자동 따옴표 제거 필터 연동)
+                                                </p>
+                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                    <button 
+                                                        onClick={() => applyMicroAdjustment('아래 생활기록부 문장의 핵심 골격을 그대로 유지하되, 전체적인 분량을 절반 정도로 컴팩트하게 줄여주세요.')}
+                                                        className="bg-white hover:bg-slate-100 border border-slate-200 text-xs py-2 px-2.5 rounded-lg text-slate-600 transition-all font-semibold"
+                                                    >
+                                                        간결하게 줄이기
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => applyMicroAdjustment('아래 생활기록부 문장에 교과서 연계 탐구 행동 과정이나 행동 결과를 더 상세하게 살 붙여서 길이를 약 1.5배 늘려주세요.')}
+                                                        className="bg-white hover:bg-slate-100 border border-slate-200 text-xs py-2 px-2.5 rounded-lg text-slate-600 transition-all font-semibold"
+                                                    >
+                                                        자세하게 늘리기
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => applyMicroAdjustment('아래 생활기록부 문장의 맞춤법 오류를 교정하고, 문맥상 ~함., ~임. 종결 어미를 완벽하게 통일해 주세요.')}
+                                                        className="bg-white hover:bg-slate-100 border border-slate-200 text-xs py-2 px-2.5 rounded-lg text-slate-600 transition-all font-semibold"
+                                                    >
+                                                        맞춤법/어미 정정
+                                                    </button>
+                                                    <button 
+                                                        onClick={() => applyMicroAdjustment('아래 문장의 수식 표현들을 보다 적극적인 자기주도 행동 역량 및 수업 탐구 자세 위주의 실체 서술문으로 변환해 주세요.')}
+                                                        className="bg-white hover:bg-indigo-50 border border-indigo-200 text-xs py-2 px-2.5 rounded-lg text-indigo-700 transition-all font-semibold"
+                                                    >
+                                                        주도적 탐구형태로
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                            </div>
+                        )}
+
+                        {/* Tab 2: Saved Records Storage */}
+                        {activeTab === 'saved' && (
+                            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                                <div className="flex justify-between items-center border-b border-slate-100 pb-4 mb-6">
+                                    <div>
+                                        <h3 className="text-lg font-bold text-slate-800">생활기록부 보관함</h3>
+                                        <p className="text-xs text-slate-400 mt-0.5">선생님이 백업 저장해두신 학생별 생활기록부 목록입니다. 브라우저가 닫혀도 유지됩니다.</p>
+                                    </div>
+                                    <span className="bg-teal-100 text-teal-800 font-bold text-xs px-2.5 py-1 rounded-full">
+                                        총 {savedRecords.length}개 보관 중
+                                    </span>
+                                </div>
+
+                                {savedRecords.length > 0 ? (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        {savedRecords.map((item) => {
+                                            const savedScoreInfo = getScoreDescription(item.performanceScore !== undefined ? item.performanceScore : 8);
+                                            return (
+                                                <div key={item.id} className="border border-slate-200 rounded-xl p-5 hover:border-slate-300 transition-all bg-slate-50 flex flex-col justify-between">
+                                                    <div>
+                                                        <div className="flex justify-between items-start gap-2 mb-3">
+                                                            <div>
+                                                                <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">
+                                                                    {item.category}
+                                                                </span>
+                                                                <h4 className="text-base font-bold text-slate-800 mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                                                    {item.studentName}
+                                                                    <span className="text-xs font-normal text-slate-400">({item.subject})</span>
+                                                                    {item.performanceScore !== undefined && (
+                                                                        <span className={`text-[10px] px-2 py-0.2 rounded-full font-bold border ${savedScoreInfo.color}`}>
+                                                                            성실도: {item.performanceScore}점
+                                                                        </span>
+                                                                    )}
+                                                                </h4>
+                                                            </div>
+                                                            <button 
+                                                                onClick={() => deleteSavedRecord(item.id)}
+                                                                className="text-slate-400 hover:text-rose-500 transition-colors"
+                                                                title="기록 삭제"
+                                                            >
+                                                                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                                </svg>
+                                                            </button>
+                                                        </div>
+                                                        
+                                                        <div className="bg-white border border-slate-200 rounded-lg p-3 text-xs leading-relaxed text-slate-600 font-mono mb-4 max-h-40 overflow-y-auto">
+                                                            {item.text}
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex justify-between items-center pt-2 border-t border-slate-200/60 text-xs">
+                                                        <span className="text-slate-400">저장일: {item.date}</span>
+                                                        <button 
+                                                            onClick={() => copyToClipboard(item.text)}
+                                                            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-3 py-1.5 rounded-lg flex items-center gap-1 transition-colors"
+                                                        >
+                                                            <svg xmlns="http://www.w3.org/2000/svg" className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+                                                                <path d="M8 3a1 1 0 011-1h2a1 1 0 110 2H9a1 1 0 01-1-1z" />
+                                                                <path d="M6 3a2 2 0 00-2 2v11a2 2 0 002 2h8a2 2 0 002-2V5a2 2 0 00-2-2 3 3 0 01-3 3H9a3 3 0 01-3-3z" />
+                                                            </svg>
+                                                            나이스 입력용 복사
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12 text-slate-300 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h4a2 2 0 012 2v1m-6 9a3 3 0 100-6 3 3 0 000 6zm-7 4a6 6 0 0112 0H3z" />
+                                        </svg>
+                                        <p className="text-slate-500 font-medium">보관함에 임시 저장된 생활기록부 문서가 없습니다.</p>
+                                        <p className="text-xs text-slate-400 mt-1">작성 탭에서 문장을 생성한 후 [보관하기]를 눌러보세요.</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Tab 3: Official Guides & Custom Rules Management */}
+                        {activeTab === 'guide' && (
+                            <div className="space-y-8">
+                                
+                                {/* Custom Rules Settings */}
+                                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                                    <div className="border-b border-slate-100 pb-3 mb-4">
+                                        <h3 className="text-lg font-bold text-slate-800">📋 나만의 맞춤 기재요령 설정</h3>
+                                        <p className="text-xs text-slate-500 mt-1">
+                                            학교 내부 공유 사안이나 선생님 개인의 서술 가이드를 직접 등록하세요. **AI가 기재 규칙을 읽고 문장 속에 반영**합니다.
+                                        </p>
+                                    </div>
+
+                                    <div className="flex gap-2.5 mb-5">
+                                        <input 
+                                            type="text" 
+                                            placeholder="예: 실생활 문제 해결 행동 사례를 구체적 행동 지침으로 살릴 것 / 동기극복 내용을 기입할 것"
+                                            value={newRuleInput}
+                                            onChange={(e) => setNewRuleInput(e.target.value)}
+                                            onKeyPress={(e) => e.key === 'Enter' && handleAddCustomRule()}
+                                            className="flex-grow border border-slate-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                                        />
+                                        <button 
+                                            onClick={handleAddCustomRule}
+                                            className="bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm px-6 py-3 rounded-xl transition-colors shrink-0"
+                                        >
+                                            새 요령 추가
+                                        </button>
+                                    </div>
+
+                                    {customRules.length > 0 ? (
+                                        <div className="space-y-2">
+                                            {customRules.map((rule, idx) => (
+                                                <div key={idx} className="flex justify-between items-center p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="w-5 h-5 rounded-full bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center">
+                                                            {idx + 1}
+                                                        </span>
+                                                        <p className="text-xs font-semibold text-slate-700 leading-relaxed">{rule}</p>
+                                                    </div>
+                                                    <button 
+                                                        onClick={() => handleRemoveCustomRule(idx)}
+                                                        className="text-slate-400 hover:text-rose-500 font-bold text-lg p-1"
+                                                        title="규칙 제거"
+                                                    >
+                                                        &times;
+                                                    </button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <div className="text-center py-8 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                                            <p className="text-xs text-slate-400">등록된 개별 요령 규칙이 없습니다. 필요한 규칙을 추가해 보세요.</p>
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Standard Guides and Tips */}
+                                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6">
+                                    <div>
+                                        <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-3 mb-3">교육부 생활기록부 기재 표준 가이드</h3>
+                                        <p className="text-sm text-slate-500">대입 공정성 확보 방안과 관련된 필수 가이드를 확인하세요.</p>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <div className="bg-teal-50/50 border border-teal-100 rounded-xl p-5 space-y-3">
+                                            <h4 className="text-base font-bold text-teal-800 flex items-center gap-1.5">
+                                                <span className="bg-teal-200 text-teal-800 text-xs px-2 py-0.5 rounded-full font-bold">규격</span>
+                                                서술 어조 및 종결식 요령
+                                            </h4>
+                                            <ul className="text-xs text-slate-600 space-y-2 list-disc pl-4 leading-relaxed">
+                                                <li><strong>~함., ~임., ~해 보임.</strong> 등으로 완벽하게 어미가 마무리되어야 합니다.</li>
+                                                <li>불필요한 과장 및 형용사보다는 관찰된 실제 행동 팩트를 성실도 평점에 맞춰 묘사해야 합니다.</li>
+                                                <li>모호한 미사여구는 입학사정 과정에서 감점 요인 혹은 정성평가 누락을 부를 수 있습니다.</li>
+                                            </ul>
+                                        </div>
+
+                                        <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-5 space-y-3">
+                                            <h4 className="text-base font-bold text-indigo-800 flex items-center gap-1.5">
+                                                <span className="bg-indigo-200 text-indigo-800 text-xs px-2 py-0.5 rounded-full font-bold">금지</span>
+                                                교외 활동 기재 배제 의무화
+                                            </h4>
+                                            <ul className="text-xs text-slate-600 space-y-2 list-disc pl-4 leading-relaxed">
+                                                <li><strong>교외 수상 실적, 공인 외국어 성적, 사설 논문 기입</strong>은 철저히 금지됩니다.</li>
+                                                <li>부모의 직업이나 경제력을 암시하는 내용은 기재 시 불이익을 받을 수 있습니다.</li>
+                                                <li>학교 교육과정 외에서 얻은 개인 성과는 검증 부적합으로 처분될 우려가 있습니다.</li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* Floating Action Chat Button */}
+                    <button 
+                        onClick={() => setIsChatOpen(!isChatOpen)}
+                        className="fixed bottom-6 right-6 z-50 bg-gradient-to-tr from-indigo-600 to-teal-500 text-white p-4 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all duration-300 flex items-center justify-center group"
+                        title="AI 생기부 마스터 챗봇 상담"
+                    >
+                        {isChatOpen ? (
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                        ) : (
+                            <div className="relative">
+                                <span className="absolute -top-1 -right-1 flex h-3 w-3">
+                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                                    <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500"></span>
+                                </span>
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                                </svg>
+                            </div>
+                        )}
+                    </button>
+
+                    {/* Floating Chat Panel Drawer */}
+                    {isChatOpen && (
+                        <div className="fixed bottom-24 right-6 z-50 w-96 max-w-[calc(100vw-2rem)] h-[550px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-300">
+                            
+                            {/* Drawer Header */}
+                            <div className="bg-gradient-to-r from-teal-600 to-indigo-700 text-white p-4 flex justify-between items-center shadow-sm">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-md flex items-center justify-center font-bold text-lg">
+                                        💡
+                                    </div>
+                                    <div>
+                                        <h4 className="font-bold text-sm leading-tight">생기부 상담 AI 챗봇</h4>
+                                        <p className="text-[10px] text-teal-200 mt-0.5">성실도 0~10점대별 지적사항 표현 팁 제공</p>
+                                    </div>
+                                </div>
+                                
+                                <div className="flex items-center gap-1">
+                                    <button 
+                                        onClick={() => setChatMessages([{
+                                            id: 1,
+                                            sender: 'assistant',
+                                            text: '기록을 리셋했습니다. 새로운 성실도 점수와 탐구 과정에 대한 맞춤 처방을 안내하겠습니다.',
+                                            time: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+                                        }])}
+                                        className="text-[10px] bg-white/10 hover:bg-white/20 px-2 py-1 rounded transition-colors text-white font-medium"
+                                        title="대화 초기화"
+                                    >
+                                        리셋
+                                    </button>
+                                    <button 
+                                        onClick={() => setIsChatOpen(false)}
+                                        className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
+                                    >
+                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Drawer Messages Screen */}
+                            <div className="flex-grow overflow-y-auto p-4 space-y-4 bg-slate-50">
+                                {chatMessages.map((msg) => (
+                                    <div 
+                                        key={msg.id} 
+                                        className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                                    >
+                                        <div className={`max-w-[85%] rounded-2xl p-3.5 shadow-sm text-xs leading-relaxed ${
+                                            msg.sender === 'user' 
+                                                ? 'bg-gradient-to-tr from-indigo-600 to-indigo-700 text-white rounded-tr-none' 
+                                                : 'bg-white text-slate-800 border border-slate-200/60 rounded-tl-none'
+                                        }`}>
+                                            <div className="whitespace-pre-wrap">{msg.text}</div>
+                                            <span className={`block text-[9px] mt-1.5 ${msg.sender === 'user' ? 'text-indigo-200 text-right' : 'text-slate-400'}`}>
+                                                {msg.time}
+                                            </span>
+                                        </div>
+                                    </div>
+                                ))}
+                                
+                                {isChatLoading && (
+                                    <div className="flex justify-start">
+                                        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex items-center gap-2 rounded-tl-none">
+                                            <span className="flex h-2 w-2 relative">
+                                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>
+                                                <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-500"></span>
+                                            </span>
+                                            <p className="text-[11px] font-semibold text-slate-500">생기부 점수 지침 및 기재 요령 연구 중...</p>
+                                        </div>
+                                    </div>
+                                )}
+                                <div ref={chatEndRef} />
+                            </div>
+
+                            {/* Drawer Bottom Input */}
+                            <div className="p-3 border-t border-slate-100 bg-white flex gap-2">
+                                <input 
+                                    type="text" 
+                                    placeholder="예시) 성실도가 2점인 학생용 완곡한 보완 필요 문구 추천"
+                                    value={chatInput}
+                                    onChange={(e) => setChatInput(e.target.value)}
+                                    onKeyPress={(e) => e.key === 'Enter' && handleSendChatMessage()}
+                                    className="flex-grow border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-transparent"
+                                />
+                                <button 
+                                    onClick={handleSendChatMessage}
+                                    disabled={isChatLoading}
+                                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all shadow-md shrink-0"
+                                >
+                                    전송
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Alert Modal */}
+                    {isModalOpen && (
+                        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+                            <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-100">
+                                <div className="flex items-center gap-3 text-indigo-600 mb-3.5">
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <h4 className="text-base font-bold text-slate-800">알림 메시지</h4>
+                                </div>
+                                <p className="text-xs text-slate-600 leading-relaxed mb-6 whitespace-pre-line">{modalMessage}</p>
+                                <button 
+                                    onClick={() => setIsModalOpen(false)}
+                                    className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs py-2.5 rounded-xl transition-colors"
+                                >
+                                    확인했습니다
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Footer */}
+                    <footer className="bg-slate-800 text-slate-400 py-6 mt-12 border-t border-slate-700 text-center text-xs">
+                        <div className="max-w-6xl mx-auto px-4 space-y-2">
+                            <p>© 2026 AI 생기부 마스터 - 점수형 세특 자동화 보완 툴킷</p>
+                            <p className="text-slate-500 font-normal">본 보조 도구는 공공 규격을 준수하며, 교과 지도의 가이던스를 제공합니다. 최종 등록 및 전송 의무는 담당 교사에게 귀속됩니다.</p>
+                        </div>
+                    </footer>
+                </div>
+            );
+        }
+
+        const container = document.getElementById('root');
+        const root = ReactDOM.createRoot(container);
+        root.render(<App />);
+    </script>
+</body>
+</html>
